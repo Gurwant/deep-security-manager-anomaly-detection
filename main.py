@@ -3,11 +3,12 @@ import argparse
 import csv
 import json
 import os
+import ssl
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import build_opener, HTTPRedirectHandler, Request
+from urllib.request import HTTPSHandler, build_opener, HTTPRedirectHandler, Request
 
 from checks import policy, protection, scan
 
@@ -35,7 +36,18 @@ def api_key(origin):
         raise ValueError(f"Cannot read Windows generic credential {target}") from None
 
 
-def collect(url):
+def tls_context(insecure=False):
+    if not insecure:
+        return ssl.create_default_context()
+    print("WARNING: DSM certificate verification disabled. The API key could be intercepted.",
+          file=sys.stderr)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def collect(url, *, insecure=False):
     base = urlsplit(url)
     if (base.scheme != "https" or not base.hostname or base.username is not None
             or base.query or base.fragment or base.path.strip("/")):
@@ -43,7 +55,7 @@ def collect(url):
     key = api_key(base.netloc)
     if not key or not key.isascii() or not key.isprintable() or key.strip() != key:
         raise ValueError("Missing or invalid DSM API key")
-    client = build_opener(NoRedirect())
+    client = build_opener(NoRedirect(), HTTPSHandler(context=tls_context(insecure)))
 
     def get(path):
         req = Request(url.rstrip("/") + "/api/" + path,
@@ -103,11 +115,15 @@ def main():
     source.add_argument("--snapshot", type=Path, help="Offline inventory JSON")
     parser.add_argument("--scans", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, required=True)
+    parser.add_argument("--insecure", action="store_true",
+                        help="Skip DSM TLS certificate and hostname verification for this run")
     args = parser.parse_args()
+    if args.snapshot and args.insecure:
+        parser.error("--insecure requires --url")
     scans = read_csv(args.scans, "last_success_utc")
     baseline = read_csv(args.baseline, "policy_id")
     data = (json.loads(args.snapshot.read_text(encoding="utf8"))
-            if args.snapshot else collect(args.url))
+            if args.snapshot else collect(args.url, insecure=args.insecure))
     now = datetime.now(timezone.utc)
     rows = list(audit(data, scans, baseline, now))
     statuses = [row[k] for row in rows for k in ("scan", "self_protection", "assignment")]

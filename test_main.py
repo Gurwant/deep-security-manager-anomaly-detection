@@ -56,3 +56,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(collect("https://example.org")["settings"]["7"]["value"], "false")
         self.assertEqual(request.call_count, 2)
         self.assertIn("overrides=false", request.call_args.args[0].full_url)
+
+    def test_tls_modes_are_isolated(self):
+        import ssl
+        from main import tls_context
+        with patch("sys.stderr", new_callable=io.StringIO) as warning:
+            unchecked = tls_context(True)
+            self.assertIn("WARNING", warning.getvalue())
+        self.assertFalse(unchecked.check_hostname)
+        self.assertEqual(unchecked.verify_mode, ssl.CERT_NONE)
+        normal = tls_context()
+        self.assertTrue(normal.check_hostname)
+        self.assertEqual(normal.verify_mode, ssl.CERT_REQUIRED)

@@ -26,7 +26,7 @@ Set DSM_API_KEY through your environment or secret manager.
 
 ### Running the audit
 
- Use a trusted TLS certificate. For a private CA, set SSL_CERT_FILE to a trusted CA bundle. Keep local inputs and reports outside Git.
+TLS certificate and hostname verification are enabled by default. For a private CA, set SSL_CERT_FILE to a trusted CA bundle. Keep local inputs and reports outside Git.
 
     python3 main.py --url https://manager.example:4119 --scans scans.csv --baseline baseline.csv > report.json
 
@@ -41,3 +41,9 @@ The live adapter assumes DSM REST v1 GET /api/computers?expand=computerPropertie
 JSON goes to stdout and errors to stderr. Exit 0 means all passed, 1 means findings, 2 means incomplete results or an error. Check failed_checks even with code 2.
 
 [Computer inventory](https://automation.trendmicro.com/deep-security/Guides/cb-list-computers/) · [Settings](https://automation.trendmicro.com/deep-security/Guides/settings-reference/) · [Inheritance](https://automation.trendmicro.com/deep-security/Guides/overrides-parameter/)
+
+### Temporary TLS troubleshooting
+
+    py -3 main.py --url https://manager.example:4119 --scans scans.csv --baseline baseline.csv --insecure
+
+For this run only, `--insecure` disables certificate and hostname verification for DSM requests. HTTPS is still required. An impersonating server could capture the API key or provide false results. Omit this flag to restore verification.
