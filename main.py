@@ -76,12 +76,9 @@ def collect(url, *, insecure=False):
             if isinstance(message, str):
                 clean = message.replace(key, "[redacted]")
                 detail += ": " + " ".join(clean.split())[:300]
-            if error.code == 400 and path == "computers?expand=computerProperties":
-                print(detail + ". Retrying without expand.", file=sys.stderr)
-                return get("computers")
             raise ValueError(detail) from None
 
-    computers = get("computers?expand=computerProperties")["computers"]
+    computers = get("computers")["computers"]
     settings = {}
     for computer in computers:
         pid = str(computer.get("policyID") or "")

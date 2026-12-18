@@ -36,7 +36,7 @@ Use fresh files for the same DSM tenant, one row per computer ID.
 * baseline.csv contains computer_id,policy_id. Supply approved assignments independently of current DSM state. A missing baseline is unknown.
 * Self-protection uses the assigned policy including inherited values. It does not evaluate computer overrides or verify enforcement on the endpoint.
 
-The live adapter assumes DSM REST v1 GET /api/computers?expand=computerProperties and /api/policies/{id}/settings/platformSettingAgentSelfProtectionEnabled?overrides=false. It expects one complete inventory response and a setting value or a JSON object with a value field. Verify the count, IDs and a known policy against your console before relying on live results. Only returned computers are evaluated. This adapter has been tested with simulated responses only.
+The live adapter assumes DSM REST v1 GET /api/computers and /api/policies/{id}/settings/platformSettingAgentSelfProtectionEnabled?overrides=false. It expects one complete inventory response and a setting value or a JSON object with a value field. Verify the count, IDs and a known policy against your console before relying on live results. Only returned computers are evaluated. This adapter has been tested with simulated responses only.
 
 JSON goes to stdout and errors to stderr. Exit 0 means all passed, 1 means findings, 2 means incomplete results or an error. Check failed_checks even with code 2.
 
