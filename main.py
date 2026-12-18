@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, build_opener, HTTPRedirectHandler, Request
 
+import reporting
 from checks import policy, protection, scan
 
 SETTING = "platformSettingAgentSelfProtectionEnabled"
@@ -126,12 +127,17 @@ def audit(data, now):
 def report(data, now, show_all=False):
     rows = list(audit(data, now))
     statuses = [row[k] for row in rows for k in CHECKS]
-    visible = [row for row in rows if show_all or any(row[k].startswith("FAIL") for k in CHECKS)]
+    failures = [row for row in rows if any(row[k].startswith("FAIL") for k in CHECKS)]
+    compliant = sum(all(row[k] == "PASS" for k in CHECKS) for row in rows)
     return {"checked_at": now.isoformat(), "agents": len(rows),
             "excluded_unmanaged": len(data["computers"]) - len(rows),
             "failed_checks": sum(s.startswith("FAIL") for s in statuses),
             "unknown_checks": sum(s.startswith("UNKNOWN") for s in statuses),
-            "results": visible}
+            "compliant": compliant, "non_compliant": len(failures),
+            "unknown_only": len(rows) - compliant - len(failures),
+            "failures_by_check": {k: sum(row[k].startswith("FAIL") for row in rows)
+                                  for k in CHECKS},
+            "show_all": show_all, "results": rows if show_all else failures}
 
 
 def main():
@@ -142,13 +148,19 @@ def main():
     parser.add_argument("--insecure", action="store_true",
                         help="Skip DSM TLS certificate and hostname verification for this run")
     parser.add_argument("--all", action="store_true", help="Include passing and unknown-only computers")
+    parser.add_argument("--json", action="store_true", help="Also print JSON instead of the summary")
     args = parser.parse_args()
     if args.snapshot and args.insecure:
         parser.error("--insecure requires --url")
     data = (json.loads(args.snapshot.read_text(encoding="utf8"))
             if args.snapshot else collect(args.url, insecure=args.insecure))
     output = report(data, datetime.now(timezone.utc), args.all)
-    print(json.dumps(output, indent=2))
+    base = reporting.save(output)
+    if args.json:
+        print(json.dumps(output, indent=2))
+    else:
+        print(reporting.summary(output))
+        print(f"Reports saved to {base}.{{html,csv,json}}")
     return 2 if output["unknown_checks"] else int(bool(output["failed_checks"]))
 
 
