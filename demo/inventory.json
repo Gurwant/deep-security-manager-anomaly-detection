@@ -1,0 +1,7 @@
+{
+  "computers": [
+    {"ID": 101, "hostName": "web01", "policyID": 8},
+    {"ID": 102, "hostName": "db01", "policyID": 9}
+  ],
+  "settings": {"8": {"value": "true"}, "9": {"value": "false"}}
+}
