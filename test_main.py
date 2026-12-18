@@ -55,11 +55,11 @@ class Tests(unittest.TestCase):
     def test_shared_policy(self, opener):
         request = opener.return_value.open
         request.side_effect = [
-            io.BytesIO(b'{"computers":[{"ID":1,"policyID":7},{"ID":2,"policyID":7}]}'),
+            io.BytesIO(b'{"computers":[{"ID":3,"policyID":8,"computerStatus":{"agentStatusMessages":["Unmanaged"]}},{"ID":1,"policyID":7},{"ID":2,"policyID":7}]}'),
             io.BytesIO(b'{"policySettings":{"example":{"value":"false"}}}')]
         self.assertEqual(collect("https://example.org")["settings"]["7"]["example"]["value"], "false")
         self.assertEqual(request.call_count, 2)
-        self.assertEqual(request.call_args_list[0].args[0].full_url, "https://example.org/api/computers?expand=antiMalware&expand=computerSettings&overrides=false")
+        self.assertEqual(request.call_args_list[0].args[0].full_url, "https://example.org/api/computers?expand=computerStatus&expand=antiMalware&expand=computerSettings&overrides=false")
         self.assertIn("overrides=false", request.call_args.args[0].full_url)
 
     def test_tls_modes_are_isolated(self):
@@ -86,4 +86,25 @@ class Tests(unittest.TestCase):
         self.assertIn("invalid parameter", str(err.exception))
         self.assertNotIn("secret-example", str(err.exception))
         request.assert_called_once()
-        self.assertEqual(request.call_args.args[0].full_url, "https://example.org/api/computers?expand=antiMalware&expand=computerSettings&overrides=false")
+        self.assertEqual(request.call_args.args[0].full_url, "https://example.org/api/computers?expand=computerStatus&expand=antiMalware&expand=computerSettings&overrides=false")
+
+    def test_report_scope(self):
+        from main import SETTING, report
+        now = datetime.now(timezone.utc)
+        policy = {SETTING: {"value": "true"}}
+        good = {"ID": 1, "policyID": 7, "computerSettings": policy,
+                "antiMalware": {"lastManualScan": int(now.timestamp()*1000)}}
+        skip = {"ID": 2, "computerStatus": {"agentStatus": "inactive",
+                "agentStatusMessages": [" Unmanaged "]}}
+        data = {"settings": {"7": policy}, "computers": [
+            good, skip, {"ID": 3}, {"ID": 4, "policyID": 0,
+                                    "computerStatus": {"agentStatus": "inactive"}}]}
+        result = report(data, now)
+        self.assertEqual(result["agents"], 3)
+        self.assertEqual(result["excluded_unmanaged"], 1)
+        self.assertEqual(result["failed_checks"], 1)
+        self.assertEqual(result["unknown_checks"], 5)
+        self.assertEqual([r["id"] for r in result["results"]], ["4"])
+        self.assertEqual(len(report(data, now, True)["results"]), 3)
+        data["computers"] = [skip]
+        self.assertEqual(report(data, now)["agents"], 0)

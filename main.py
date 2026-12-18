@@ -47,6 +47,16 @@ def tls_context(insecure=False):
     return context
 
 
+CHECKS = ("scan", "self_protection", "policy_drift")
+
+
+def unmanaged(computer):
+    status = computer.get("computerStatus") or {}
+    labels = [status.get("agentStatus"), *(status.get("agentStatusMessages") or [])]
+    return any(isinstance(label, str) and label.strip().casefold() == "unmanaged"
+               for label in labels)
+
+
 def collect(url, *, insecure=False):
     base = urlsplit(url)
     if (base.scheme != "https" or not base.hostname or base.username is not None
@@ -77,9 +87,11 @@ def collect(url, *, insecure=False):
                 detail += ": " + " ".join(clean.split())[:300]
             raise ValueError(detail) from None
 
-    computers = get("computers?expand=antiMalware&expand=computerSettings&overrides=false")["computers"]
+    computers = get("computers?expand=computerStatus&expand=antiMalware&expand=computerSettings&overrides=false")["computers"]
     settings = {}
     for computer in computers:
+        if unmanaged(computer):
+            continue
         pid = str(computer.get("policyID") or "")
         if pid.isdecimal() and pid not in settings:
             try:
@@ -95,6 +107,8 @@ def audit(data, now):
         raise ValueError("Empty inventory. Check API permissions and scope.")
     seen = set()
     for computer in data["computers"]:
+        if unmanaged(computer):
+            continue
         cid = str(computer["ID"] or "")
         if not cid or cid in seen:
             raise ValueError("Missing or duplicate computer ID")
@@ -109,6 +123,17 @@ def audit(data, now):
         }
 
 
+def report(data, now, show_all=False):
+    rows = list(audit(data, now))
+    statuses = [row[k] for row in rows for k in CHECKS]
+    visible = [row for row in rows if show_all or any(row[k].startswith("FAIL") for k in CHECKS)]
+    return {"checked_at": now.isoformat(), "agents": len(rows),
+            "excluded_unmanaged": len(data["computers"]) - len(rows),
+            "failed_checks": sum(s.startswith("FAIL") for s in statuses),
+            "unknown_checks": sum(s.startswith("UNKNOWN") for s in statuses),
+            "results": visible}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -116,20 +141,15 @@ def main():
     source.add_argument("--snapshot", type=Path, help="Offline inventory JSON")
     parser.add_argument("--insecure", action="store_true",
                         help="Skip DSM TLS certificate and hostname verification for this run")
+    parser.add_argument("--all", action="store_true", help="Include passing and unknown-only computers")
     args = parser.parse_args()
     if args.snapshot and args.insecure:
         parser.error("--insecure requires --url")
     data = (json.loads(args.snapshot.read_text(encoding="utf8"))
             if args.snapshot else collect(args.url, insecure=args.insecure))
-    now = datetime.now(timezone.utc)
-    rows = list(audit(data, now))
-    statuses = [row[k] for row in rows for k in ("scan", "self_protection", "policy_drift")]
-    failed = sum(s.startswith("FAIL") for s in statuses)
-    unknown = sum(s.startswith("UNKNOWN") for s in statuses)
-    print(json.dumps({"checked_at": now.isoformat(), "agents": len(rows),
-                      "failed_checks": failed, "unknown_checks": unknown,
-                      "results": rows}, indent=2))
-    return 2 if unknown else int(bool(failed))
+    output = report(data, datetime.now(timezone.utc), args.all)
+    print(json.dumps(output, indent=2))
+    return 2 if output["unknown_checks"] else int(bool(output["failed_checks"]))
 
 
 if __name__ == "__main__":

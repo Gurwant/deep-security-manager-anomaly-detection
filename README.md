@@ -30,13 +30,15 @@ TLS certificate and hostname verification are enabled by default. For a private 
 
     python3 main.py --url https://manager.example:4119 > report.json
 
-No CSV files are required. The DSM v20 adapter requests antiMalware and computerSettings with overrides=false and reads each assigned policy once per run.
+No CSV files are required. The DSM v20 adapter requests computerStatus, antiMalware and computerSettings with overrides=false and reads each assigned policy once per run.
 
 * Scan age uses the later of lastManualScan and lastScheduledScan (epoch milliseconds). More than 168 hours fails. These timestamps do not prove successful completion.
 * Self-protection checks the effective policy, including inheritance.
 * Policy drift compares effective computerSettings values against the current policySettings, listing differing names only. A reassignment changes the baseline immediately. This does not detect historical policy changes, separate module rule assignments or endpoint enforcement. Policy ID 0 fails. Missing settings can cause UNKNOWN.
 
 Verify the inventory count and a known policy against your console. Only returned computers are evaluated. Tests use simulated responses.
+
+By default, results lists only computers with at least one FAIL. Unknown checks still count in the summary and exit code. Use `--all` for all audited computers. An explicit Unmanaged agent status or agent status message (case-insensitive) excludes the computer from checks and policy lookups even with `--all`. Inactive alone is insufficient. The excluded_unmanaged count shows how many were skipped.
 
 JSON goes to stdout and errors to stderr. Exit 0 means all passed, 1 means findings, 2 means incomplete results or an error. Check failed_checks even with code 2.
 
