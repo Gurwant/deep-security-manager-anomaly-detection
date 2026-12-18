@@ -4,7 +4,7 @@ Python 3.11+ with pywin32 for Windows live collection only. Run from this direct
 
 ## Offline demo
 
-    python3 main.py --snapshot demo/inventory.json --scans demo/scans.csv --baseline demo/baseline.csv
+    python3 main.py --snapshot demo/inventory.json
     python3 -m unittest -v
 
 The deliberately incomplete demo returns exit code 2. See demo/ for exact input formats.
@@ -28,15 +28,15 @@ Set DSM_API_KEY through your environment or secret manager.
 
 TLS certificate and hostname verification are enabled by default. For a private CA, set SSL_CERT_FILE to a trusted CA bundle. Keep local inputs and reports outside Git.
 
-    python3 main.py --url https://manager.example:4119 --scans scans.csv --baseline baseline.csv > report.json
+    python3 main.py --url https://manager.example:4119 > report.json
 
-Use fresh files for the same DSM tenant, one row per computer ID.
+No CSV files are required. The DSM v20 adapter requests antiMalware and computerSettings with overrides=false and reads each assigned policy once per run.
 
-* scans.csv contains computer_id,last_success_utc. Supply the latest successful manual or scheduled malware scan completion from your event export or SIEM, e.g. 2026-12-10T09:00:00Z. Refresh before every run. An outdated export can cause false alarms. Only ages strictly greater than 168 hours fail. Missing or invalid times are unknown.
-* baseline.csv contains computer_id,policy_id. Supply approved assignments independently of current DSM state. A missing baseline is unknown.
-* Self-protection uses the assigned policy including inherited values. It does not evaluate computer overrides or verify enforcement on the endpoint.
+* Scan age uses the later of lastManualScan and lastScheduledScan (epoch milliseconds). More than 168 hours fails. These timestamps do not prove successful completion.
+* Self-protection checks the effective policy, including inheritance.
+* Policy drift compares effective computerSettings values against the current policySettings, listing differing names only. A reassignment changes the baseline immediately. This does not detect historical policy changes, separate module rule assignments or endpoint enforcement. Policy ID 0 fails. Missing settings can cause UNKNOWN.
 
-The live adapter assumes DSM REST v1 GET /api/computers and /api/policies/{id}/settings/platformSettingAgentSelfProtectionEnabled?overrides=false. It expects one complete inventory response and a setting value or a JSON object with a value field. Verify the count, IDs and a known policy against your console before relying on live results. Only returned computers are evaluated. This adapter has been tested with simulated responses only.
+Verify the inventory count and a known policy against your console. Only returned computers are evaluated. Tests use simulated responses.
 
 JSON goes to stdout and errors to stderr. Exit 0 means all passed, 1 means findings, 2 means incomplete results or an error. Check failed_checks even with code 2.
 
@@ -44,6 +44,6 @@ JSON goes to stdout and errors to stderr. Exit 0 means all passed, 1 means findi
 
 ### Temporary TLS troubleshooting
 
-    py -3 main.py --url https://manager.example:4119 --scans scans.csv --baseline baseline.csv --insecure
+    py -3 main.py --url https://manager.example:4119 --insecure
 
 For this run only, `--insecure` disables certificate and hostname verification for DSM requests. HTTPS is still required. An impersonating server could capture the API key or provide false results. Omit this flag to restore verification.

@@ -1,6 +1,5 @@
 """Deep Security Manager Anomaly Detection."""
 import argparse
-import csv
 import json
 import os
 import ssl
@@ -78,34 +77,20 @@ def collect(url, *, insecure=False):
                 detail += ": " + " ".join(clean.split())[:300]
             raise ValueError(detail) from None
 
-    computers = get("computers")["computers"]
+    computers = get("computers?expand=antiMalware&expand=computerSettings&overrides=false")["computers"]
     settings = {}
     for computer in computers:
         pid = str(computer.get("policyID") or "")
         if pid.isdecimal() and pid not in settings:
             try:
-                settings[pid] = get(f"policies/{pid}/settings/{SETTING}?overrides=false")
+                settings[pid] = get(f"policies/{pid}?overrides=false").get("policySettings")
             except (OSError, ValueError) as error:
                 print(f"Policy {pid}: {error}", file=sys.stderr)
                 settings[pid] = None
     return {"computers": computers, "settings": settings}
 
 
-def read_csv(path, field):
-    values = {}
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        rows = csv.DictReader(stream)
-        if not {"computer_id", field}.issubset(rows.fieldnames or []):
-            raise ValueError(f"{path}: expected computer_id,{field}")
-        for row in rows:
-            cid = (row["computer_id"] or "").strip()
-            if not cid or cid in values:
-                raise ValueError(f"{path}: missing or duplicate ID at line {rows.line_num}")
-            values[cid] = (row[field] or "").strip()
-    return values
-
-
-def audit(data, scans, baseline, now):
+def audit(data, now):
     if not data["computers"]:
         raise ValueError("Empty inventory. Check API permissions and scope.")
     seen = set()
@@ -114,12 +99,13 @@ def audit(data, scans, baseline, now):
         if not cid or cid in seen:
             raise ValueError("Missing or duplicate computer ID")
         seen.add(cid)
-        pid = str(computer.get("policyID") or "") if "policyID" in computer else None
+        pid = str(computer["policyID"]) if computer.get("policyID") is not None else None
+        baseline = data["settings"].get(pid) or {}
         yield {
             "id": cid, "host": computer.get("hostName"), "policy_id": pid,
-            "scan": scan.check(scans.get(cid), now),
-            "self_protection": protection.check(data["settings"].get(pid)),
-            "assignment": policy.check(pid, baseline.get(cid)),
+            "scan": scan.check(computer.get("antiMalware"), now),
+            "self_protection": protection.check(baseline.get(SETTING)),
+            "policy_drift": policy.check(pid, computer.get("computerSettings"), baseline),
         }
 
 
@@ -128,20 +114,16 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--url", help="DSM HTTPS origin")
     source.add_argument("--snapshot", type=Path, help="Offline inventory JSON")
-    parser.add_argument("--scans", type=Path, required=True)
-    parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--insecure", action="store_true",
                         help="Skip DSM TLS certificate and hostname verification for this run")
     args = parser.parse_args()
     if args.snapshot and args.insecure:
         parser.error("--insecure requires --url")
-    scans = read_csv(args.scans, "last_success_utc")
-    baseline = read_csv(args.baseline, "policy_id")
     data = (json.loads(args.snapshot.read_text(encoding="utf8"))
             if args.snapshot else collect(args.url, insecure=args.insecure))
     now = datetime.now(timezone.utc)
-    rows = list(audit(data, scans, baseline, now))
-    statuses = [row[k] for row in rows for k in ("scan", "self_protection", "assignment")]
+    rows = list(audit(data, now))
+    statuses = [row[k] for row in rows for k in ("scan", "self_protection", "policy_drift")]
     failed = sum(s.startswith("FAIL") for s in statuses)
     unknown = sum(s.startswith("UNKNOWN") for s in statuses)
     print(json.dumps({"checked_at": now.isoformat(), "agents": len(rows),
@@ -153,6 +135,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, csv.Error) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"Audit error: {error}", file=sys.stderr)
         sys.exit(2)

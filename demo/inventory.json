@@ -1,7 +1,13 @@
 {
   "computers": [
-    {"ID": 101, "hostName": "web01", "policyID": 8},
-    {"ID": 102, "hostName": "db01", "policyID": 9}
+    {"ID": 101, "hostName": "web01", "policyID": 8,
+     "antiMalware": {"lastScheduledScan": 1735689600000},
+     "computerSettings": {"platformSettingAgentSelfProtectionEnabled": {"value": "false"}}},
+    {"ID": 102, "hostName": "db01", "policyID": 9,
+     "computerSettings": {"platformSettingAgentSelfProtectionEnabled": {"value": "false"}}}
   ],
-  "settings": {"8": {"value": "true"}, "9": {"value": "false"}}
+  "settings": {
+    "8": {"platformSettingAgentSelfProtectionEnabled": {"value": "true"}},
+    "9": {"platformSettingAgentSelfProtectionEnabled": {"value": "false"}}
+  }
 }

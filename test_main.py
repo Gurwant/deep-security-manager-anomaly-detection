@@ -10,14 +10,14 @@ from main import api_key, collect, scan, protection, policy
 
 class Tests(unittest.TestCase):
     def test_week(self):
-        now = datetime.now(timezone.utc)
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
         for seconds, status in [(604800, "PASS"), (604801, "FAIL"), (-1, "UNKNOWN")]:
-            stamp = (now - timedelta(seconds=seconds)).isoformat()
+            stamp = {"lastScheduledScan": int(now.timestamp() - seconds) * 1000, "lastManualScan": 1}
             self.assertTrue(scan.check(stamp, now).startswith(status))
 
     def test_missing(self):
         for value in [None, "", "invalid", "2020-01-01"]:
-            self.assertTrue(scan.check(value, datetime.now(timezone.utc)).startswith("UNKNOWN"))
+            self.assertTrue(scan.check({"lastManualScan": value}, datetime.now(timezone.utc)).startswith("UNKNOWN"))
 
     def test_setting(self):
         self.assertEqual(protection.check({"value": "true"}), "PASS")
@@ -25,9 +25,13 @@ class Tests(unittest.TestCase):
         self.assertTrue(protection.check({}).startswith("UNKNOWN"))
 
     def test_baseline(self):
-        self.assertEqual(policy.check("1", "1"), "PASS")
-        self.assertTrue(policy.check("2", "1").startswith("FAIL"))
-        self.assertTrue(policy.check("1", None).startswith("UNKNOWN"))
+        enabled = {"example": {"value": "true"}}
+        disabled = {"example": {"value": "false"}}
+        self.assertEqual(policy.check("1", enabled, enabled), "PASS")
+        self.assertEqual(policy.check("1", disabled, enabled), "FAIL: example")
+        self.assertTrue(policy.check("1", None, enabled).startswith("UNKNOWN"))
+        self.assertTrue(policy.check("0", enabled, None).startswith("FAIL"))
+        self.assertTrue(policy.check("1", {"other": {"value": "x"}}, enabled).startswith("UNKNOWN"))
 
     @patch("sys.platform", "win32")
     def test_windows(self):
@@ -52,10 +56,10 @@ class Tests(unittest.TestCase):
         request = opener.return_value.open
         request.side_effect = [
             io.BytesIO(b'{"computers":[{"ID":1,"policyID":7},{"ID":2,"policyID":7}]}'),
-            io.BytesIO(b'{"value":"false"}')]
-        self.assertEqual(collect("https://example.org")["settings"]["7"]["value"], "false")
+            io.BytesIO(b'{"policySettings":{"example":{"value":"false"}}}')]
+        self.assertEqual(collect("https://example.org")["settings"]["7"]["example"]["value"], "false")
         self.assertEqual(request.call_count, 2)
-        self.assertEqual(request.call_args_list[0].args[0].full_url, "https://example.org/api/computers")
+        self.assertEqual(request.call_args_list[0].args[0].full_url, "https://example.org/api/computers?expand=antiMalware&expand=computerSettings&overrides=false")
         self.assertIn("overrides=false", request.call_args.args[0].full_url)
 
     def test_tls_modes_are_isolated(self):
@@ -77,9 +81,9 @@ class Tests(unittest.TestCase):
         request = opener.return_value.open
         body = io.BytesIO(b'{"message":"invalid parameter secret-example"}')
         request.side_effect = HTTPError("https://example.org", 400, "Bad Request", {}, body)
-        with self.assertRaisesRegex(ValueError, "GET /api/computers returned HTTP 400") as err:
+        with self.assertRaisesRegex(ValueError, "returned HTTP 400") as err:
             collect("https://example.org")
         self.assertIn("invalid parameter", str(err.exception))
         self.assertNotIn("secret-example", str(err.exception))
         request.assert_called_once()
-        self.assertEqual(request.call_args.args[0].full_url, "https://example.org/api/computers")
+        self.assertEqual(request.call_args.args[0].full_url, "https://example.org/api/computers?expand=antiMalware&expand=computerSettings&overrides=false")
