@@ -7,6 +7,7 @@ import ssl
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, build_opener, HTTPRedirectHandler, Request
 
@@ -59,9 +60,26 @@ def collect(url, *, insecure=False):
 
     def get(path):
         req = Request(url.rstrip("/") + "/api/" + path,
-                      headers={"api-secret-key": key, "api-version": "v1"})
-        with client.open(req, timeout=30) as response:
-            return json.load(response)
+                      headers={"api-secret-key": key, "api-version": "v1",
+                               "Accept": "application/json"})
+        try:
+            with client.open(req, timeout=30) as response:
+                return json.load(response)
+        except HTTPError as error:
+            with error:
+                try:
+                    body = json.loads(error.read(8192))
+                except (ValueError, UnicodeError):
+                    body = None
+            message = body.get("message") if isinstance(body, dict) else None
+            detail = f"GET /api/{path} returned HTTP {error.code}"
+            if isinstance(message, str):
+                clean = message.replace(key, "[redacted]")
+                detail += ": " + " ".join(clean.split())[:300]
+            if error.code == 400 and path == "computers?expand=computerProperties":
+                print(detail + ". Retrying without expand.", file=sys.stderr)
+                return get("computers")
+            raise ValueError(detail) from None
 
     computers = get("computers?expand=computerProperties")["computers"]
     settings = {}

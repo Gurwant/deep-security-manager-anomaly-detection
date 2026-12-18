@@ -68,3 +68,23 @@ class Tests(unittest.TestCase):
         normal = tls_context()
         self.assertTrue(normal.check_hostname)
         self.assertEqual(normal.verify_mode, ssl.CERT_REQUIRED)
+
+    @patch("main.api_key", return_value="secret-example")
+    @patch("main.build_opener")
+    def test_inventory_400(self, opener, key):
+        from urllib.error import HTTPError
+        request = opener.return_value.open
+        def bad_request():
+            body = io.BytesIO(b'{"message":"invalid parameter secret-example"}')
+            return HTTPError("https://example.org", 400, "Bad Request", {}, body)
+        request.side_effect = [bad_request(), io.BytesIO(b'{"computers":[]}')]
+        with patch("sys.stderr", new_callable=io.StringIO) as warning:
+            collect("https://example.org")
+        self.assertNotIn("secret-example", warning.getvalue())
+        self.assertIn("invalid parameter", warning.getvalue())
+        self.assertEqual(request.call_args.args[0].full_url, "https://example.org/api/computers")
+        request.side_effect = [bad_request(), bad_request()]
+        with patch("sys.stderr", new_callable=io.StringIO):
+            with self.assertRaisesRegex(ValueError, "GET /api/computers returned HTTP 400") as err:
+                collect("https://example.org")
+        self.assertNotIn("secret-example", str(err.exception))
